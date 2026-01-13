@@ -28,6 +28,19 @@
             text-shadow: 3px 3px 0 rgba(0,0,0,0.5);
             z-index: 5;
         }
+        #mute-btn {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            background: rgba(255,255,255,0.3);
+            border: 2px solid white;
+            color: white;
+            padding: 8px 12px;
+            border-radius: 50%;
+            cursor: pointer;
+            z-index: 30;
+            pointer-events: auto;
+        }
         #start-screen, #win-screen {
             position: absolute;
             inset: 0;
@@ -60,6 +73,8 @@
 </head>
 <body>
 
+    <button id="mute-btn" onclick="toggleMute()">🔊</button>
+
     <div id="ui-overlay">
         <h1 class="text-3xl md:text-4xl">Find: <span id="target-word" class="text-5xl md:text-6xl text-yellow-300">Ambuyat</span></h1>
         <p class="text-xl md:text-2xl mt-2">Score: <span id="score">0</span></p>
@@ -76,7 +91,8 @@
     <div id="win-screen" class="hidden">
         <div class="bg-white p-10 rounded-3xl text-center shadow-2xl border-8 border-green-400 mx-4">
             <h1 class="text-7xl md:text-8xl mb-4 text-yellow-500">YOU WIN!</h1>
-            <p class="text-2xl md:text-3xl mb-8 text-gray-700">You mastered the Bruneian Alphabet!</p>
+            <p class="text-3xl md:text-4xl mb-2 text-gray-700">Final Score: <span id="final-score" class="text-blue-500 text-5xl">0</span></p>
+            <p class="text-xl md:text-2xl mb-8 text-gray-500 italic">You mastered the Bruneian Alphabet!</p>
             <div class="btn" onclick="startGame()">PLAY AGAIN</div>
         </div>
     </div>
@@ -88,13 +104,58 @@
     const ctx = canvas.getContext('2d');
     const targetDisplay = document.getElementById('target-word');
     const scoreDisplay = document.getElementById('score');
+    const finalScoreDisplay = document.getElementById('final-score');
     const startScreen = document.getElementById('start-screen');
     const winScreen = document.getElementById('win-screen');
 
     let gameActive = false;
     let score = 0;
     
-    // Data Structure for words and their visual representations (SVG)
+    // Audio Context Setup
+    let audioCtx = null;
+    let isMuted = false;
+    let musicNode = null;
+
+    function initAudio() {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+    }
+
+    function playSound(freq, type = 'sine', duration = 0.1, vol = 0.1) {
+        if (!audioCtx || isMuted) return;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + duration);
+    }
+
+    function startMusic() {
+        if (musicNode || isMuted) return;
+        const melody = [261.63, 329.63, 392.00, 523.25]; // C, E, G, C
+        let step = 0;
+        
+        const playLoop = () => {
+            if (!gameActive || isMuted) return;
+            playSound(melody[step % melody.length], 'triangle', 0.5, 0.05);
+            step++;
+            setTimeout(playLoop, 400);
+        };
+        playLoop();
+    }
+
+    function toggleMute() {
+        isMuted = !isMuted;
+        document.getElementById('mute-btn').innerText = isMuted ? '🔇' : '🔊';
+        if (!isMuted && gameActive) startMusic();
+    }
+
+    // Data Structure
     const gameData = [
         { word: "Ambuyat", color: "#F5F5DC", svg: '<circle cx="40" cy="40" r="35" fill="#EEE8AA"/><path d="M20,40 Q40,10 60,40" stroke="#DAA520" fill="none" stroke-width="3"/>' },
         { word: "Balingkawat", color: "#FF69B4", svg: '<path d="M10,60 Q40,10 70,60" stroke="red" fill="none" stroke-width="4"/><path d="M15,60 Q40,20 65,60" stroke="orange" fill="none" stroke-width="4"/><path d="M20,60 Q40,30 60,60" stroke="yellow" fill="none" stroke-width="4"/>' },
@@ -128,7 +189,6 @@
     let particles = [];
     let clouds = [];
 
-    // Pre-generate asset images from SVG strings
     const assetImages = {};
     gameData.forEach(item => {
         const img = new Image();
@@ -141,7 +201,6 @@
     const basketSvg = `<svg width="140" height="90" viewBox="0 0 140 90" xmlns="http://www.w3.org/2000/svg">
         <path d="M10,10 L130,10 L115,80 L25,80 Z" fill="#D2691E" stroke="#5D2E0C" stroke-width="5"/>
         <path d="M10,15 L130,15" stroke="#A0522D" stroke-width="3" stroke-dasharray="10,5"/>
-        <path d="M15,35 L125,35" stroke="#A0522D" stroke-width="3" stroke-dasharray="10,5"/>
     </svg>`;
     basketImg.src = 'data:image/svg+xml;base64,' + btoa(basketSvg);
 
@@ -176,6 +235,7 @@
     }, { passive: false });
 
     function startGame() {
+        initAudio();
         score = 0;
         currentWordIndex = 0;
         items = [];
@@ -184,11 +244,13 @@
         startScreen.classList.add('hidden');
         winScreen.classList.add('hidden');
         updateUI();
+        startMusic();
     }
 
     function updateUI() {
         targetDisplay.innerText = gameData[currentWordIndex]?.word || "🏆";
         scoreDisplay.innerText = score;
+        finalScoreDisplay.innerText = score;
     }
 
     class FallingItem {
@@ -212,13 +274,7 @@
             ctx.save();
             ctx.translate(this.x, this.y);
             ctx.rotate(this.angle);
-            
-            // Draw Icon
-            if (this.img.complete) {
-                ctx.drawImage(this.img, -30, -50, 60, 60);
-            }
-
-            // Draw Text
+            if (this.img.complete) ctx.drawImage(this.img, -30, -50, 60, 60);
             ctx.fillStyle = 'white';
             ctx.strokeStyle = '#333';
             ctx.lineWidth = 3;
@@ -254,14 +310,17 @@
                 
                 if (items[i].word === gameData[currentWordIndex].word) {
                     score += 5;
+                    playSound(880, 'sine', 0.1, 0.1); // Success ding
                     createExplosion(items[i].x, items[i].y, '#4ade80');
                     currentWordIndex++;
                     if (currentWordIndex >= gameData.length) {
                         gameActive = false;
+                        playSound(1320, 'square', 0.5, 0.1); // Win fanfare
                         setTimeout(() => winScreen.classList.remove('hidden'), 500);
                     }
                 } else {
                     score = Math.max(0, score - 5);
+                    playSound(220, 'sawtooth', 0.1, 0.1); // Error buzz
                     createExplosion(items[i].x, items[i].y, '#f87171');
                 }
                 items.splice(i, 1);
