@@ -311,7 +311,7 @@
                 items[i].x > player.x - 20 && items[i].x < player.x + player.w + 20) {
                 
                 if (items[i].word === gameData[currentWordIndex].word) {
-                    score += 25;
+                    score += 5;
                     playSound(880, 'sine', 0.1, 0.1); // Success ding
                     createExplosion(items[i].x, items[i].y, '#4ade80');
                     currentWordIndex++;
